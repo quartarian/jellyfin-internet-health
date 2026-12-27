@@ -62,6 +62,9 @@ try:
     print('speed:', speed)
     assert speed['error'] is None and speed['down'] > 1 and speed['up'] > 1
 
+    time.sleep(12)
+    assert api('InternetHealth/History')['loss'] == 0, 'The speed test was recorded as packet loss'
+
     # Real outage: the network disappears, then returns.
     run('network', 'disconnect', NET, box)
     began = time.time()

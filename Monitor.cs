@@ -18,6 +18,7 @@ public sealed class ConnectionMonitor(IApplicationPaths paths, ILogger<Connectio
     private Task _side = Task.CompletedTask;
     private int _dnsFailures, _name;
     private long _nextDns, _nextAddress;
+    private volatile bool _paused;
 
     public Store Store { get; } = new(Path.Combine(paths.DataPath, "internet-health", "health.db"));
     public IReadOnlyList<Leg> Legs { get; private set; } = [];
@@ -26,6 +27,9 @@ public sealed class ConnectionMonitor(IApplicationPaths paths, ILogger<Connectio
     public long? Updated { get; private set; }
     public string? Address { get; private set; }
     public string? Error { get; private set; }
+
+    /// <summary>A speed test fills the connection, so pings lost meanwhile say nothing about its health.</summary>
+    public bool Paused { get => _paused; set => _paused = value; }
 
     public static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
@@ -76,6 +80,7 @@ public sealed class ConnectionMonitor(IApplicationPaths paths, ILogger<Connectio
 
     private async Task Round(long now, CancellationToken cancel)
     {
+        if (Paused) return;
         var config = Plugin.Instance!.Configuration;
         var targets = new List<(string Role, IPAddress Address)>();
         foreach (var (role, text) in new[] { ("router", config.Router), ("modem", config.Modem), ("internet", config.Targets) })
@@ -84,6 +89,7 @@ public sealed class ConnectionMonitor(IApplicationPaths paths, ILogger<Connectio
             throw new InvalidOperationException("No internet addresses are set.");
 
         var results = await Task.WhenAll(targets.Select(x => Pinger.Ping(x.Address, PingTimeout, cancel))).ConfigureAwait(false);
+        if (Paused) return; // A test started while these were on their way.
         var legs = targets.Zip(results, (x, ms) => new Leg(x.Role, x.Address.ToString(), ms, ms is not null)).ToList();
         var online = legs.Any(x => x.Role == "internet" && x.Answered);
         bool? router = legs.Where(x => x.Role == "router").Select(x => (bool?)x.Answered).FirstOrDefault();

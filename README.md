@@ -7,7 +7,7 @@ public address changes and speed. Requires Jellyfin 12.4. The page is in the adm
   needs three missed rounds from every internet address, and is dated from the first one.
 - Set the router address in the page's settings; it separates home problems from provider problems.
 - Speed tests use speed.cloudflare.com, up to 1.5 GB each, daily at 5:30 AM. Change or remove the schedule in
-  Dashboard > Scheduled Tasks.
+  Dashboard > Scheduled Tasks. Connection checks pause during a test, which would otherwise look like packet loss.
 - Minute-level history is kept for 90 days in `data/internet-health/health.db`; outages and speeds for two years.
 - Nothing is recorded while Jellyfin is stopped; the page shows how long it was really monitoring.
 

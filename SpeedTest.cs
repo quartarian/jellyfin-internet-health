@@ -24,6 +24,7 @@ public sealed class SpeedTestTask(ConnectionMonitor monitor, ILogger<SpeedTestTa
     public async Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
     {
         var time = ConnectionMonitor.Now;
+        monitor.Paused = true;
         try
         {
             using var http = new HttpClient(new SocketsHttpHandler { MaxConnectionsPerServer = Connections })
@@ -41,6 +42,11 @@ public sealed class SpeedTestTask(ConnectionMonitor monitor, ILogger<SpeedTestTa
         {
             monitor.Store.AddSpeed(new Speed(time, null, null, ex.Message));
             throw;
+        }
+        finally
+        {
+            await Task.Delay(1000, CancellationToken.None).ConfigureAwait(false); // Let queues drain.
+            monitor.Paused = false;
         }
         progress.Report(100);
     }
