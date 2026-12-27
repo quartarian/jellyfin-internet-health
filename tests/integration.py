@@ -1,7 +1,8 @@
 """End-to-end check in a disposable Jellyfin: python tests/integration.py IMAGE PLUGIN_DIR [SCREENSHOT_DIR]
 
-Needs internet access (it runs one real speed test) and Playwright with Chromium.
-Cuts the container's network to prove that an outage is detected and recorded.
+Needs web access (it runs one real speed test) and Playwright with Chromium.
+A second container stands in for the internet, because GitHub's runners block outgoing pings.
+Stopping it, then cutting the network, proves that both kinds of outage are told apart and recorded.
 """
 import json, secrets, subprocess, sys, time
 from pathlib import Path
@@ -35,7 +36,9 @@ def wait(what, test, seconds=60):
     raise AssertionError('Timed out: ' + what)
 
 assert '${' not in (Path(__file__).parents[1] / 'dashboard.html').read_text(), 'Jellyfin Web would rewrite this'
-run('network', 'create', NET)
+# A fixed subnet is what lets the stand-in return with the same address.
+run('network', 'create', '--subnet', f'10.{200 + secrets.randbelow(50)}.{secrets.randbelow(256)}.0/24', NET)
+peer = run('run', '-d', '--network', NET, '--entrypoint', '/bin/sleep', image, 'infinity')
 box = run('run', '-d', '--user', '1000:1000', '--network', NET, '-p', '127.0.0.1::8096', '-v', f'{package}:/package:ro',
           '--tmpfs', '/cache:mode=777', '--tmpfs', '/config:mode=777', '--entrypoint', '/bin/sh', image, '-c',
           'mkdir -p /config/plugins/InternetHealth && cp /package/Jellyfin.Plugin.InternetHealth.dll /config/plugins/InternetHealth/ && exec /jellyfin/jellyfin')
@@ -51,8 +54,8 @@ try:
 
     gateway = run('network', 'inspect', NET, '-f', '{{(index .IPAM.Config 0).Gateway}}')
     config = api(f'Plugins/{ID}/Configuration')
-    api(f'Plugins/{ID}/Configuration', dict(config, Router=gateway), method='POST')
-    status = wait('all legs', lambda: (s := api('InternetHealth/Status')) and len(s['legs']) == 4 and all(x.get('ms') for x in s['legs']) and s)
+    api(f'Plugins/{ID}/Configuration', dict(config, Router=gateway, Targets=run('inspect', peer, '-f', '{{(index .NetworkSettings.Networks "' + NET + '").IPAddress}}')), method='POST')
+    status = wait('all legs', lambda: (s := api('InternetHealth/Status')) and len(s['legs']) == 2 and all(x.get('ms') for x in s['legs']) and s)
     print('online:', status['state'], [(x['role'], round(x['ms'], 1)) for x in status['legs']])
     assert status['state'] == 'ok' and not status.get('error')
     assert wait('public address', lambda: api('InternetHealth/Status').get('address'))
@@ -65,17 +68,22 @@ try:
     time.sleep(12)
     assert api('InternetHealth/History')['loss'] == 0, 'The speed test was recorded as packet loss'
 
-    # Real outage: the network disappears, then returns.
-    run('network', 'disconnect', NET, box)
-    began = time.time()
-    wait('outage', lambda: api('InternetHealth/Status')['state'] == 'router')
-    print(f'outage noticed after {time.time() - began:.0f}s')
-    time.sleep(10)
-    run('network', 'connect', NET, box)
-    wait('recovery', lambda: api('InternetHealth/Status')['state'] == 'ok')
+    def outage(kind, cut, restore):
+        run(*cut)
+        began = time.time()
+        wait(kind + ' outage', lambda: api('InternetHealth/Status')['state'] == kind)
+        print(f'{kind} outage noticed after {time.time() - began:.0f}s')
+        time.sleep(5)
+        run(*restore)
+        wait('recovery', lambda: api('InternetHealth/Status')['state'] == 'ok')
+
+    address = run('inspect', peer, '-f', '{{(index .NetworkSettings.Networks "' + NET + '").IPAddress}}')
+    outage('internet', ('network', 'disconnect', NET, peer), ('network', 'connect', '--ip', address, NET, peer))
+    outage('router', ('network', 'disconnect', NET, box), ('network', 'connect', NET, box))
     history = api('InternetHealth/History')
     print('outages:', history['outages'], 'uptime:', history['uptime'], 'down:', history['down'])
-    assert len(history['outages']) == 1 and history['outages'][0]['end'] and 10 <= history['down'] <= 60
+    assert [o['kind'] for o in history['outages']] == ['router', 'internet'] and all(o['end'] for o in history['outages'])
+    assert 20 <= history['down'] <= 100
 
     port = run('port', box, '8096/tcp').splitlines()[0].split(':')[-1]
     base = f'http://127.0.0.1:{port}/web/index.html'
@@ -130,4 +138,4 @@ except Exception:
     print(run('logs', '--tail', '30', box))
     raise
 finally:
-    run('rm', '-f', box); run('network', 'rm', NET)
+    run('rm', '-f', box, peer); run('network', 'rm', NET)

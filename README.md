@@ -20,4 +20,7 @@ Pings use unprivileged ICMP sockets. Docker allows them by default; elsewhere th
     dotnet test tests/Unit
     python tests/integration.py jellyfin/jellyfin:12.4 bin/Release/net10.0
 
+GitHub Actions runs all three on every push. The integration test cuts off a stand-in for the internet, then the
+network itself, and checks the page in a real Jellyfin 12.4.
+
 Install by copying the DLL to `plugins/InternetHealth/` and restarting Jellyfin.
