@@ -33,7 +33,10 @@ def wait(what, test, seconds=60):
             if value: return value
         except subprocess.CalledProcessError: pass
         time.sleep(1)
-    raise AssertionError('Timed out: ' + what)
+    try: state = api('InternetHealth/Status')
+    except subprocess.CalledProcessError: state = 'unavailable'
+    pings = run('exec', box, 'cat', '/proc/sys/net/ipv4/ping_group_range')
+    raise AssertionError(f'Timed out: {what}; status {state}; ping groups {pings}')
 
 assert '${' not in (Path(__file__).parents[1] / 'dashboard.html').read_text(), 'Jellyfin Web would rewrite this'
 run('pull', '-q', image)
