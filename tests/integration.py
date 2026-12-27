@@ -68,7 +68,12 @@ try:
     assert api('InternetHealth/SpeedTest', method='POST', code=True) == '202'
     speed = wait('speed test', lambda: api('InternetHealth/History')['speeds'], 90)[0]
     print('speed:', speed)
-    assert speed['error'] is None and speed['down'] > 1 and speed['up'] > 1, speed
+    if '429' in (speed['error'] or ''):
+        # Cloudflare often refuses the addresses GitHub's runners share. The refusal itself must be recorded properly.
+        assert speed['down'] is None and speed['up'] is None, speed
+        print('::notice title=Speed test::Cloudflare refused this runner (429), so speed was not measured in this run.')
+    else:
+        assert speed['error'] is None and speed['down'] > 1 and speed['up'] > 1, speed
 
     time.sleep(12)
     loss = api('InternetHealth/History')['loss']

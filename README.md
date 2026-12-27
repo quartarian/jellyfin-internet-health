@@ -22,5 +22,6 @@ Pings use unprivileged ICMP sockets. Docker allows them by default; elsewhere th
 
 GitHub Actions runs all three on every push. The integration test cuts off a stand-in for the internet, then the
 network itself, and checks the page in a real Jellyfin 12.4.
+Cloudflare often refuses speed tests from GitHub's shared addresses; the run then says that speed was not measured.
 
 Install by copying the DLL to `plugins/InternetHealth/` and restarting Jellyfin.
