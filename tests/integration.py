@@ -45,9 +45,14 @@ prefix = f'10.{200 + secrets.randbelow(50)}.{secrets.randbelow(256)}'
 gateway = prefix + '.1'  # Older Docker versions do not report a gateway they chose themselves.
 run('network', 'create', '--subnet', prefix + '.0/24', '--gateway', gateway, NET)
 peer = run('run', '-d', '--network', NET, '--entrypoint', '/bin/sleep', image, 'infinity')
-box = run('run', '-d', '--user', '1000:1000', '--network', NET, '-p', '127.0.0.1::8096', '-v', f'{package}:/package:ro',
+address = run('inspect', peer, '-f', '{{(index .NetworkSettings.Networks "' + NET + '").IPAddress}}')
+# In place before startup, so the default targets are never pinged: GitHub blocks them and they would count as loss.
+settings = f'<?xml version="1.0"?><HealthConfig><Router>{gateway}</Router><Targets>{address}</Targets></HealthConfig>'
+box = run('run', '-d', '-e', 'SETTINGS=' + settings, '--user', '1000:1000', '--network', NET, '-p', '127.0.0.1::8096', '-v', f'{package}:/package:ro',
           '--tmpfs', '/cache:mode=777', '--tmpfs', '/config:mode=777', '--entrypoint', '/bin/sh', image, '-c',
-          'mkdir -p /config/plugins/InternetHealth && cp /package/Jellyfin.Plugin.InternetHealth.dll /config/plugins/InternetHealth/ && exec /jellyfin/jellyfin')
+          'mkdir -p /config/plugins/InternetHealth /config/plugins/configurations && '
+          'printf %s "$SETTINGS" > /config/plugins/configurations/Jellyfin.Plugin.InternetHealth.xml && '
+          'cp /package/Jellyfin.Plugin.InternetHealth.dll /config/plugins/InternetHealth/ && exec /jellyfin/jellyfin')
 try:
     wait('startup', lambda: api('Startup/Configuration', code=True) == '200', 90)
     password = secrets.token_urlsafe(12)
@@ -58,8 +63,6 @@ try:
     assert api('InternetHealth/SpeedTest', method='POST', code=True) in ('401', '403')
     token = api('Users/AuthenticateByName', dict(Username='tester', Pw=password))['AccessToken']
 
-    config = api(f'Plugins/{ID}/Configuration')
-    api(f'Plugins/{ID}/Configuration', dict(config, Router=gateway, Targets=run('inspect', peer, '-f', '{{(index .NetworkSettings.Networks "' + NET + '").IPAddress}}')), method='POST')
     status = wait('all legs', lambda: (s := api('InternetHealth/Status')) and len(s['legs']) == 2 and all(x.get('ms') for x in s['legs']) and s)
     print('online:', status['state'], [(x['role'], round(x['ms'], 1)) for x in status['legs']])
     assert status['state'] == 'ok' and not status.get('error')
@@ -88,7 +91,6 @@ try:
         run(*restore)
         wait('recovery', lambda: api('InternetHealth/Status')['state'] == 'ok')
 
-    address = run('inspect', peer, '-f', '{{(index .NetworkSettings.Networks "' + NET + '").IPAddress}}')
     outage('internet', ('network', 'disconnect', NET, peer), ('network', 'connect', '--ip', address, NET, peer))
     outage('router', ('network', 'disconnect', NET, box), ('network', 'connect', NET, box))
     history = api('InternetHealth/History')
