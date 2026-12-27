@@ -41,7 +41,9 @@ def wait(what, test, seconds=60):
 assert '${' not in (Path(__file__).parents[1] / 'dashboard.html').read_text(), 'Jellyfin Web would rewrite this'
 run('pull', '-q', image)
 # A fixed subnet is what lets the stand-in return with the same address.
-run('network', 'create', '--subnet', f'10.{200 + secrets.randbelow(50)}.{secrets.randbelow(256)}.0/24', NET)
+prefix = f'10.{200 + secrets.randbelow(50)}.{secrets.randbelow(256)}'
+gateway = prefix + '.1'  # Older Docker versions do not report a gateway they chose themselves.
+run('network', 'create', '--subnet', prefix + '.0/24', '--gateway', gateway, NET)
 peer = run('run', '-d', '--network', NET, '--entrypoint', '/bin/sleep', image, 'infinity')
 box = run('run', '-d', '--user', '1000:1000', '--network', NET, '-p', '127.0.0.1::8096', '-v', f'{package}:/package:ro',
           '--tmpfs', '/cache:mode=777', '--tmpfs', '/config:mode=777', '--entrypoint', '/bin/sh', image, '-c',
@@ -56,7 +58,6 @@ try:
     assert api('InternetHealth/SpeedTest', method='POST', code=True) in ('401', '403')
     token = api('Users/AuthenticateByName', dict(Username='tester', Pw=password))['AccessToken']
 
-    gateway = run('network', 'inspect', NET, '-f', '{{(index .IPAM.Config 0).Gateway}}')
     config = api(f'Plugins/{ID}/Configuration')
     api(f'Plugins/{ID}/Configuration', dict(config, Router=gateway, Targets=run('inspect', peer, '-f', '{{(index .NetworkSettings.Networks "' + NET + '").IPAddress}}')), method='POST')
     status = wait('all legs', lambda: (s := api('InternetHealth/Status')) and len(s['legs']) == 2 and all(x.get('ms') for x in s['legs']) and s)
