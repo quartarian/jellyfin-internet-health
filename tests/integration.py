@@ -13,7 +13,7 @@ shots = Path(sys.argv[3]) if len(sys.argv) > 3 else None
 NET, ID = 'jih-' + secrets.token_hex(4), '5b0f2c0e-6d0b-4d0e-9a55-3f6e7c1d8a42'
 
 def run(*args):
-    return subprocess.check_output(['docker', *args], text=True, stderr=subprocess.STDOUT).strip()
+    return subprocess.check_output(['docker', *args], text=True, stderr=subprocess.PIPE).strip()
 
 token = ''
 def api(route, payload=None, method=None, code=False):
@@ -36,6 +36,7 @@ def wait(what, test, seconds=60):
     raise AssertionError('Timed out: ' + what)
 
 assert '${' not in (Path(__file__).parents[1] / 'dashboard.html').read_text(), 'Jellyfin Web would rewrite this'
+run('pull', '-q', image)
 # A fixed subnet is what lets the stand-in return with the same address.
 run('network', 'create', '--subnet', f'10.{200 + secrets.randbelow(50)}.{secrets.randbelow(256)}.0/24', NET)
 peer = run('run', '-d', '--network', NET, '--entrypoint', '/bin/sleep', image, 'infinity')
@@ -132,10 +133,12 @@ try:
             assert not errors, errors
             page.close()
         browser.close()
-    assert 'Internet Health check failed' not in run('logs', box)
+    assert 'Internet Health check failed' not in subprocess.run(['docker', 'logs', box], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
     print('passed')
-except Exception:
-    print(run('logs', '--tail', '30', box))
+except Exception as error:
+    print(subprocess.run(['docker', 'logs', '--tail', '30', box], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout)
+    # Shown on the run's summary page, without needing the full log.
+    print('::error title=Integration::' + f'{type(error).__name__}: {error} {getattr(error, "stderr", None) or ""}'.replace('\n', '%0A')[:1500])
     raise
 finally:
     run('rm', '-f', box, peer); run('network', 'rm', NET)
