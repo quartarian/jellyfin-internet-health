@@ -4,7 +4,7 @@ Needs web access (it runs one real speed test) and Playwright with Chromium.
 A second container stands in for the internet, because GitHub's runners block outgoing pings.
 Stopping it, then cutting the network, proves that both kinds of outage are told apart and recorded.
 """
-import json, secrets, subprocess, sys, time
+import json, secrets, subprocess, sys, time, traceback
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -68,10 +68,11 @@ try:
     assert api('InternetHealth/SpeedTest', method='POST', code=True) == '202'
     speed = wait('speed test', lambda: api('InternetHealth/History')['speeds'], 90)[0]
     print('speed:', speed)
-    assert speed['error'] is None and speed['down'] > 1 and speed['up'] > 1
+    assert speed['error'] is None and speed['down'] > 1 and speed['up'] > 1, speed
 
     time.sleep(12)
-    assert api('InternetHealth/History')['loss'] == 0, 'The speed test was recorded as packet loss'
+    loss = api('InternetHealth/History')['loss']
+    assert loss == 0, f'The speed test was recorded as {loss}% packet loss'
 
     def outage(kind, cut, restore):
         run(*cut)
@@ -142,7 +143,7 @@ try:
 except Exception as error:
     print(subprocess.run(['docker', 'logs', '--tail', '30', box], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout)
     # Shown on the run's summary page, without needing the full log.
-    print('::error title=Integration::' + f'{type(error).__name__}: {error} {getattr(error, "stderr", None) or ""}'.replace('\n', '%0A')[:1500])
+    print('::error title=Integration::' + f'{traceback.format_exc(limit=1)} {getattr(error, "stderr", None) or ""}'.replace('\n', '%0A')[:1500])
     raise
 finally:
     run('rm', '-f', box, peer); run('network', 'rm', NET)
