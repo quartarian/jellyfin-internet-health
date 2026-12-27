@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Internet Health</title></head>
+<body>
+<div id="InternetHealthPage" data-role="page" class="page type-interior pluginConfigurationPage">
+<div data-role="content"><div class="content-primary">
+<div class="ih">
+<style>
+.ih{max-width:1140px;margin:auto;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.ih [hidden]{display:none!important}
+.ih h2{margin:0}
+.ih .row{display:flex;align-items:center;flex-wrap:wrap;gap:.5em 1em;margin-bottom:.75em}
+.ih .row h2{margin-inline-end:auto}
+.ih section{margin-bottom:2.2em}
+.ih .now{border-inline-start:5px solid #4caf50;padding:.3em 1em;margin:0 0 1em}
+.ih .now.bad{border-color:#e53935}.ih .now.warn{border-color:#fb8c00}.ih .now.idle{border-color:#888}
+.ih .now strong{display:block;font-size:1.35em}
+.ih .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(10em,100%),1fr));gap:.75em}
+.ih .cards article{padding:.85em;border:1px solid rgba(128,128,128,.35);border-radius:.4em}
+.ih .cards b{display:block;font-size:1.35em}
+.ih small{opacity:.75}
+.ih button,.ih select,.ih input[type=text]{min-height:42px}
+.ih input[type=text]{box-sizing:border-box;width:100%}
+.ih .field{margin-bottom:1em}
+.ih figure{margin:0 0 1em}
+.ih figcaption{display:flex;justify-content:space-between;gap:1em;flex-wrap:wrap}
+.ih svg{display:block;width:100%;height:110px;margin:.3em 0;overflow:visible}
+.ih .axis{display:flex;justify-content:space-between;font-size:.8em;opacity:.75}
+.ih table{width:100%;border-collapse:collapse}
+.ih td,.ih th{text-align:start;padding:.5em .5em .5em 0;border-bottom:1px solid rgba(128,128,128,.25);vertical-align:top}
+</style>
+<h1 class="sectionTitle">Internet Health</h1>
+<div class="now idle" data-ih="now" role="status"><strong>Checking…</strong><span></span></div>
+<section><div class="cards" data-ih="legs"></div></section>
+<section>
+<div class="row"><h2 class="sectionTitle">History</h2>
+<select is="emby-select" data-ih="hours" aria-label="Time range"><option value="24">Last 24 hours</option><option value="168">Last 7 days</option><option value="720">Last 30 days</option><option value="2160">Last 90 days</option></select></div>
+<div class="cards" data-ih="summary" style="margin-bottom:1.2em"></div>
+<figure><figcaption><span>Latency</span><small data-ih="latencyNote"></small></figcaption><svg data-ih="latency" role="img" aria-label="Latency over time" viewBox="0 0 1000 100" preserveAspectRatio="none"></svg><div class="axis" data-ih="axis"></div></figure>
+<figure><figcaption><span>Packet loss and outages</span><small data-ih="lossNote"></small></figcaption><svg data-ih="loss" role="img" aria-label="Packet loss and outages over time" viewBox="0 0 1000 100" preserveAspectRatio="none"></svg></figure>
+</section>
+<section><h2 class="sectionTitle">Outages</h2><div data-ih="outages"></div></section>
+<section>
+<div class="row"><h2 class="sectionTitle">Speed</h2><button is="emby-button" type="button" class="raised emby-button" data-ih="test">Test now</button></div>
+<p class="fieldDescription">Measured from this server, so its own network port sets the upper limit. A test uses up to 1.5 GB. Change the schedule under Dashboard → Scheduled Tasks.</p>
+<div data-ih="speeds"></div>
+</section>
+<section data-ih="addressSection" hidden><h2 class="sectionTitle">Public address</h2>
+<p class="fieldDescription">A change can mean your router switched to another connection.</p><div data-ih="addresses"></div></section>
+<section><h2 class="sectionTitle">Settings</h2>
+<form data-ih="form">
+<div class="field"><label for="ihRouter">Router address</label><input is="emby-input" type="text" id="ihRouter" placeholder="192.168.1.1" autocomplete="off"><div class="fieldDescription">Tells a problem at home apart from a problem with your provider.</div></div>
+<div class="field"><label for="ihModem">Modem or provider gateway address (optional)</label><input is="emby-input" type="text" id="ihModem" autocomplete="off"></div>
+<div class="field"><label for="ihTargets">Internet addresses to check</label><input is="emby-input" type="text" id="ihTargets" autocomplete="off"><div class="fieldDescription">IPv4 addresses separated by commas. You are offline only when none of them answer.</div></div>
+<div class="field"><label><input type="checkbox" id="ihAddress"> Record public address changes (asks Cloudflare every 5 minutes)</label></div>
+<button is="emby-button" type="submit" class="raised button-submit emby-button">Save</button> <span data-ih="saved" role="status"></span>
+</form></section>
+</div>
+</div></div>
+<script type="text/javascript">
+(() => {
+"use strict";
+// Jellyfin Web replaces dollar-brace text in plugin pages with translations: do not use template literals here.
+const root = document.getElementById('InternetHealthPage'), api = window.ApiClient;
+const ID = '5b0f2c0e-6d0b-4d0e-9a55-3f6e7c1d8a42';
+const $ = name => root.querySelector('[data-ih="' + name + '"]'), field = id => root.querySelector('#' + id);
+let timer = null, run = 0, testing = false, historyAt = 0;
+const KIND = {internet: 'Internet down', router: 'Home network down', dns: 'Name lookups (DNS) failing'};
+const ROLE = {router: 'Router', modem: 'Provider gateway', internet: 'Internet'};
+const el = (tag, text) => { const e = document.createElement(tag); if (text != null) e.textContent = text; return e; };
+const ms = v => v == null ? '–' : v < 10 ? v.toFixed(1) + ' ms' : Math.round(v) + ' ms';
+const speed = v => v == null ? '–' : v >= 1000 ? (v / 1000).toFixed(2) + ' Gbps' : Math.round(v) + ' Mbps';
+const when = t => new Date(t * 1000).toLocaleString([], {weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
+const span = s => s < 60 ? s + ' sec' : s < 3600 ? Math.round(s / 60) + ' min' : s < 86400 ? Math.floor(s / 3600) + ' h ' + Math.round(s % 3600 / 60) + ' min' : (s / 86400).toFixed(1) + ' days';
+const percent = v => v == null ? '–' : v === 100 || v === 0 ? v + '%' : v > 99.99 ? '99.99%' : v < 0.01 ? '<0.01%' : v.toFixed(2) + '%';
+function card(label, value, note) {
+  const a = el('article'); a.append(el('small', label), el('b', value));
+  if (note) a.append(el('small', note));
+  return a;
+}
+function table(headings, rows, empty) {
+  if (!rows.length) return el('p', empty);
+  const t = el('table'), head = el('tr');
+  headings.forEach(h => { const th = el('th', h); th.scope = 'col'; head.append(th); });
+  t.append(head);
+  rows.forEach(r => { const tr = el('tr'); r.forEach(c => tr.append(el('td', c))); t.append(tr); });
+  return t;
+}
+function shape(parent, tag, attributes) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  Object.entries(attributes).forEach(([k, v]) => s.setAttribute(k, v));
+  parent.append(s);
+}
+function showStatus(s) {
+  const legs = role => s.legs.filter(x => x.role === role), up = role => legs(role).some(x => x.ms != null);
+  let tone = '', title = 'Connected', note = 'Router and internet are responding normally.';
+  if (!legs('router').length) note = 'Set your router address below to tell home problems apart from provider problems.';
+  if (s.error) { tone = 'idle'; title = 'Not monitoring'; note = s.error; }
+  else if (s.updated == null) { tone = 'idle'; title = 'Starting…'; note = ''; }
+  else if (s.now - s.updated > 60) { tone = 'idle'; title = 'Checks have stopped'; note = 'Last check: ' + when(s.updated); }
+  else if (s.state === 'router') { tone = 'bad'; title = 'Home network problem'; note = 'The router is not answering this server.'; }
+  else if (s.state === 'internet') {
+    tone = 'bad'; title = 'Internet is down';
+    note = !legs('router').length ? 'None of the internet addresses answer.'
+      : legs('modem').length && !up('modem') ? 'The router answers, but the provider gateway does not.'
+      : 'Your home network is fine. The problem is most likely with your provider.';
+  }
+  else if (s.state === 'dns') { tone = 'warn'; title = 'Connected, but name lookups are failing'; note = 'Websites may not load even though the connection is up.'; }
+  else if (!up('internet')) { tone = 'warn'; title = 'Missed replies'; note = 'Checking whether this is an outage…'; }
+  else if (legs('modem').length && !up('modem')) { tone = 'warn'; title = 'Connected'; note = 'The provider gateway is not answering. You may be on a backup connection.'; }
+  $('now').className = 'now ' + tone;
+  $('now').firstElementChild.textContent = title; $('now').lastElementChild.textContent = note;
+  $('legs').replaceChildren(...s.legs.map(x => card(ROLE[x.role], x.ms == null ? 'No answer' : ms(x.ms), x.target)));
+  $('test').disabled = s.testing; $('test').textContent = s.testing ? 'Testing…' : 'Test now';
+  if (testing && !s.testing) historyAt = 0;
+  testing = s.testing;
+}
+function showHistory(h) {
+  const width = h.to - h.from, x = t => 1000 * (Math.max(t, h.from) - h.from) / width;
+  $('summary').replaceChildren(
+    card('Uptime', percent(h.uptime), h.monitored < width * .95 ? 'Monitored for ' + span(h.monitored) : null),
+    card('Time offline', h.down ? span(h.down) : 'None'),
+    card('Typical latency', ms(h.latency)), card('Packet loss', percent(h.loss)));
+  const latency = $('latency'), loss = $('loss');
+  latency.replaceChildren(); loss.replaceChildren();
+  const top = Math.max(10, ...h.points.map(p => p.latency || 0)) * 1.1;
+  let path = '', last = null;
+  h.points.forEach(p => {
+    if (p.latency == null) { last = null; return; }
+    const joined = last != null && p.t - last <= h.bucket * 1.5, y = 100 - 100 * p.latency / top;
+    path += (joined ? 'L' : 'M') + x(p.t).toFixed(1) + ' ' + y.toFixed(1);
+    if (!joined) path += 'l0.1 0';
+    last = p.t;
+  });
+  const grid = {x1: 0, x2: 1000, stroke: 'currentColor', 'stroke-opacity': .25, 'vector-effect': 'non-scaling-stroke'};
+  [latency, loss].forEach(s => shape(s, 'line', {...grid, y1: 100, y2: 100}));
+  shape(latency, 'path', {d: path, fill: 'none', stroke: '#00a4dc', 'stroke-width': 2, 'stroke-linecap': 'round', 'vector-effect': 'non-scaling-stroke'});
+  $('latencyNote').textContent = 'Chart top: ' + ms(top);
+  h.outages.forEach(o => shape(loss, 'rect', {x: x(o.start), y: 0, height: 100, width: Math.max(2, x(o.end || h.to) - x(o.start)),
+    fill: o.kind === 'dns' ? '#fb8c00' : '#e53935', 'fill-opacity': .45}));
+  const worst = Math.max(5, ...h.points.map(p => p.loss));
+  h.points.filter(p => p.loss > 0).forEach(p => {
+    const tall = Math.max(2, 100 * p.loss / worst);
+    shape(loss, 'rect', {x: x(p.t), y: 100 - tall, height: tall, width: Math.max(1.5, 1000 * h.bucket / width * .8), fill: '#fb8c00'});
+  });
+  $('lossNote').textContent = 'Chart top: ' + Math.round(worst) + '% · red marks outages';
+  $('axis').replaceChildren(el('span', when(h.from)), el('span', 'Now'));
+  $('outages').replaceChildren(table(['Started', 'What happened', 'Lasted'],
+    h.outages.slice(0, 50).map(o => [when(o.start), KIND[o.kind] || o.kind, o.end ? span(o.end - o.start) : 'Ongoing']), 'None in this period.'));
+  $('speeds').replaceChildren(table(['When', 'Download', 'Upload'],
+    h.speeds.slice(0, 14).map(s => s.error ? [when(s.t), 'Failed: ' + s.error, ''] : [when(s.t), speed(s.down), speed(s.up)]), 'No tests yet.'));
+  $('addressSection').hidden = !h.addresses.length;
+  $('addresses').replaceChildren(table(['Since', 'Address'], h.addresses.map(a => [when(a.t), a.address]), ''));
+}
+async function refresh(id) {
+  clearTimeout(timer);
+  try {
+    const status = await api.getJSON(api.getUrl('InternetHealth/Status'));
+    if (id !== run) return;
+    showStatus(status);
+    if (Date.now() - historyAt > 60000) {
+      const history = await api.getJSON(api.getUrl('InternetHealth/History', {hours: $('hours').value}));
+      if (id !== run) return;
+      showHistory(history); historyAt = Date.now();
+    }
+  } catch {
+    if (id !== run) return;
+    $('now').className = 'now idle';
+    $('now').firstElementChild.textContent = 'Cannot reach Jellyfin'; $('now').lastElementChild.textContent = 'Trying again…';
+  }
+  if (id === run) timer = setTimeout(() => refresh(id), 5000);
+}
+const restart = () => { historyAt = 0; refresh(++run); };
+root.addEventListener('viewshow', () => {
+  restart();
+  api.getPluginConfiguration(ID).then(c => {
+    field('ihRouter').value = c.Router || ''; field('ihModem').value = c.Modem || '';
+    field('ihTargets').value = c.Targets || ''; field('ihAddress').checked = c.CheckAddress;
+  });
+});
+root.addEventListener('viewhide', () => { run++; clearTimeout(timer); });
+$('hours').addEventListener('change', restart);
+$('test').addEventListener('click', async () => {
+  $('test').disabled = true; $('test').textContent = 'Testing…'; testing = true;
+  try { await api.ajax({type: 'POST', url: api.getUrl('InternetHealth/SpeedTest')}); } catch { /* The next status shows the truth. */ }
+  setTimeout(() => refresh(++run), 1000);
+});
+$('form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const list = id => field(id).value.split(/[\s,]+/).filter(Boolean);
+  const valid = a => /^\d{1,3}(\.\d{1,3}){3}$/.test(a) && a.split('.').every(n => +n < 256);
+  const bad = ['ihRouter', 'ihModem', 'ihTargets'].flatMap(list).find(a => !valid(a));
+  if (bad || !list('ihTargets').length) { $('saved').textContent = bad ? '"' + bad + '" is not an IPv4 address.' : 'Add at least one internet address.'; return; }
+  try {
+    const c = await api.getPluginConfiguration(ID);
+    c.Router = list('ihRouter')[0] || ''; c.Modem = list('ihModem')[0] || '';
+    c.Targets = list('ihTargets').join(', '); c.CheckAddress = field('ihAddress').checked;
+    await api.updatePluginConfiguration(ID, c);
+    $('saved').textContent = 'Saved.';
+  } catch { $('saved').textContent = 'Could not save.'; }
+});
+})();
+</script>
+</div>
+</body>
+</html>
